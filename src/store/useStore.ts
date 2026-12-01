@@ -212,6 +212,8 @@ export interface PlanSession {
   day: number // 0=Sun … 6=Sat
   sport: PlanSport
   label?: string // e.g. "ארוכה", "אינטרוולים"
+  workoutType?: string // e.g. 'easy', 'tempo', 'technique'
+  durationBased?: boolean // true = session is defined by duration, not distance
   distance?: number
   durationMin?: number
   note?: string
@@ -488,6 +490,13 @@ interface State {
   restorePlanSnapshot: (id: ID) => boolean
   /** Write (or clear) the athlete's own note on how a week went. */
   setWeekReview: (weekStart: string, review: string) => void
+  // manual plan editing
+  addPlanWeek: (weekStart: string, label?: string) => void
+  removePlanWeek: (weekStart: string) => void
+  updatePlanWeek: (weekStart: string, patch: Partial<Pick<PlanWeek, 'label' | 'focus'>>) => void
+  addPlanSession: (weekStart: string, session: Omit<PlanSession, 'id'>) => void
+  updatePlanSession: (weekStart: string, sessionId: ID, patch: Partial<PlanSession>) => void
+  removePlanSession: (weekStart: string, sessionId: ID) => void
   /**
    * Board → plan. Move matched sessions to the day they were placed on, create
    * a session for a board workout that has none, and drop a session that only
@@ -939,6 +948,82 @@ export const useStore = create<State>()(
         })
         return ok
       },
+      addPlanWeek: (weekStart, label) =>
+        set((s) => {
+          const plan: TrainingPlan = s.trainingPlan ?? { weeks: [] }
+          if (plan.weeks.some((w) => w.weekStart === weekStart)) return {}
+          const week: PlanWeek = { id: uid(), weekStart, sessions: [], ...(label ? { label } : {}) }
+          return { trainingPlan: { ...plan, weeks: [...plan.weeks, week] } }
+        }),
+      removePlanWeek: (weekStart) =>
+        set((s) => {
+          if (!s.trainingPlan) return {}
+          return {
+            trainingPlan: {
+              ...s.trainingPlan,
+              weeks: s.trainingPlan.weeks.filter((w) => w.weekStart !== weekStart),
+            },
+          }
+        }),
+      updatePlanWeek: (weekStart, patch) =>
+        set((s) => {
+          if (!s.trainingPlan) return {}
+          return {
+            trainingPlan: {
+              ...s.trainingPlan,
+              weeks: s.trainingPlan.weeks.map((w) =>
+                w.weekStart === weekStart ? { ...w, ...patch } : w,
+              ),
+            },
+          }
+        }),
+      addPlanSession: (weekStart, session) =>
+        set((s) => {
+          if (!s.trainingPlan) return {}
+          return {
+            trainingPlan: {
+              ...s.trainingPlan,
+              weeks: s.trainingPlan.weeks.map((w) =>
+                w.weekStart === weekStart
+                  ? { ...w, sessions: [...w.sessions, { ...session, id: uid() }] }
+                  : w,
+              ),
+            },
+          }
+        }),
+      updatePlanSession: (weekStart, sessionId, patch) =>
+        set((s) => {
+          if (!s.trainingPlan) return {}
+          return {
+            trainingPlan: {
+              ...s.trainingPlan,
+              weeks: s.trainingPlan.weeks.map((w) =>
+                w.weekStart === weekStart
+                  ? {
+                      ...w,
+                      sessions: w.sessions.map((ses) =>
+                        ses.id === sessionId ? { ...ses, ...patch } : ses,
+                      ),
+                    }
+                  : w,
+              ),
+            },
+          }
+        }),
+      removePlanSession: (weekStart, sessionId) =>
+        set((s) => {
+          if (!s.trainingPlan) return {}
+          return {
+            trainingPlan: {
+              ...s.trainingPlan,
+              weeks: s.trainingPlan.weeks.map((w) =>
+                w.weekStart === weekStart
+                  ? { ...w, sessions: w.sessions.filter((ses) => ses.id !== sessionId) }
+                  : w,
+              ),
+            },
+          }
+        }),
       syncPlanWeekWithBoard: (weekStart) =>
         set((s) => {
           const inWeek = weekSlice(s.planned, weekStart)

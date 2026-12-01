@@ -2,13 +2,18 @@ import { useEffect, useState } from 'react'
 import Modal from '../ui/Modal'
 import { useStore } from '../../store/useStore'
 import { getDataRepo, setDataRepo, setPat } from '../../lib/garmin/pat'
+import {
+  getGcdcToken,
+  setGcdcToken,
+  clearGcdcToken,
+  isValidGcdcToken,
+} from '../../lib/garmin/gcdcToken'
 import { getRepoOk, provisionSyncEngine, putSecret } from '../../lib/garmin/githubClient'
+import { GarminApiError, fetchAndCacheDisplayName } from '../../lib/garmin/garminApiClient'
+import { runDirectSync } from '../../lib/garmin/directSync'
 import { garminErrorMessage, manualSync } from '../../lib/garmin/sync'
 
-type Step = 1 | 2 | 3 | 4
-
-const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
-const NEW_REPO_URL = 'https://github.com/new'
+type Mode = 'direct' | 'github'
 
 export default function GarminSetupWizard({
   open,
@@ -17,48 +22,241 @@ export default function GarminSetupWizard({
 }: {
   open: boolean
   onClose: () => void
-  startStep?: Step
+  startStep?: 1 | 2 | 3 | 4
 }) {
-  const [step, setStep] = useState<Step>(startStep)
-  const syncStatus = useStore((s) => s.garminSyncStatus)
-  const setGarminSettings = useStore((s) => s.setGarminSettings)
-  const lastEmail = useStore((s) => s.garminSettings.lastEmail)
+  const [mode, setMode] = useState<Mode>('direct')
 
   useEffect(() => {
-    if (open) setStep(startStep)
-  }, [open, startStep])
-
-  const repoName = getDataRepo().split('/')[1] ?? getDataRepo()
+    if (open) setMode('direct')
+  }, [open])
 
   return (
     <Modal open={open} onClose={onClose} title="חיבור לגרמין">
       <div className="grid gap-5">
-        <StepDots step={step} />
-        {step === 1 && <RepoStep repoName={repoName} onDone={() => setStep(2)} />}
-        {step === 2 && (
-          <PatStep repoName={repoName} onDone={() => setStep(3)} />
-        )}
-        {step === 3 && (
-          <CredsStep
-            defaultEmail={lastEmail}
-            onDone={(email) => {
-              setGarminSettings({ connected: true, lastEmail: email })
-              setStep(4)
-            }}
-          />
-        )}
-        {step === 4 && (
-          <SyncStep status={syncStatus} onClose={onClose} />
+        <div className="flex gap-1 rounded-xl bg-ink/5 p-1">
+          <button
+            onClick={() => setMode('direct')}
+            className={`flex-1 rounded-lg py-1.5 text-sm font-semibold transition ${
+              mode === 'direct'
+                ? 'bg-surface shadow text-ink'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            API ישיר (חדש)
+          </button>
+          <button
+            onClick={() => setMode('github')}
+            className={`flex-1 rounded-lg py-1.5 text-sm font-semibold transition ${
+              mode === 'github'
+                ? 'bg-surface shadow text-ink'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            GitHub Actions
+          </button>
+        </div>
+
+        {mode === 'direct' ? (
+          <DirectApiFlow onClose={onClose} />
+        ) : (
+          <GitHubActionsFlow startStep={startStep} onClose={onClose} />
         )}
       </div>
     </Modal>
   )
 }
 
-function StepDots({ step }: { step: Step }) {
+function DirectApiFlow({ onClose }: { onClose: () => void }) {
+  const [token, setToken] = useState(() => getGcdcToken())
+  const [busy, setBusy] = useState(false)
+  const [phase, setPhase] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [connected, setConnected] = useState(() => !!getGcdcToken())
+
+  const syncStatus = useStore((s) => s.garminSyncStatus)
+
+  async function connect() {
+    const t = token.trim()
+    if (!isValidGcdcToken(t)) {
+      setError(
+        'הטוקן לא נראה תקין — ודא שהוא מתחיל ב-GCDC_ ומכיל 4 חלקים מופרדים בנקודות',
+      )
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setPhase('בודק חיבור…')
+    setGcdcToken(t)
+    try {
+      await fetchAndCacheDisplayName()
+      setPhase(null)
+      setConnected(true)
+    } catch (e) {
+      clearGcdcToken()
+      setError(
+        e instanceof GarminApiError
+          ? e.message
+          : e instanceof Error
+            ? e.message
+            : 'שגיאה לא צפויה',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function syncNow() {
+    setBusy(true)
+    setError(null)
+    setPhase('מסנכרן עם גרמין…')
+    try {
+      await runDirectSync((p) => {
+        if (p.phase === 'activities') setPhase('מושך אימונים…')
+        else if (p.phase === 'wellness')
+          setPhase(
+            `מושך נתוני בריאות… ${p.wellnessDone ?? 0}/${p.wellnessTotal ?? 0}`,
+          )
+        else if (p.phase === 'done') setPhase(null)
+      })
+    } catch {
+      // errors surface through garminSyncStatus
+    } finally {
+      setBusy(false)
+      setPhase(null)
+    }
+  }
+
+  function disconnect() {
+    clearGcdcToken()
+    setToken('')
+    setConnected(false)
+    setError(null)
+  }
+
+  if (connected) {
+    return (
+      <div className="grid gap-3">
+        <div className="rounded-xl bg-accent-soft/50 px-3 py-2.5 text-sm flex items-center gap-2">
+          <span className="text-accent font-bold">✓</span>
+          <span>מחובר ל-Garmin Connect עם טוקן ישיר</span>
+        </div>
+
+        {busy && phase && (
+          <p className="text-sm text-accent font-semibold">{phase}</p>
+        )}
+        {syncStatus.state === 'error' && syncStatus.error && (
+          <p className="text-sm text-run">{syncStatus.error}</p>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <button onClick={syncNow} disabled={busy} className="btn-primary">
+            {busy ? (phase ?? 'מסנכרן…') : 'סנכרן עכשיו'}
+          </button>
+          <button onClick={onClose} className="btn-ghost">
+            סגור
+          </button>
+          <button onClick={disconnect} className="btn-ghost text-muted text-xs">
+            נתק
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-3">
+      <p className="text-sm text-muted leading-relaxed">
+        חבר ישירות ב-API של Garmin Connect — בלי GitHub, בלי המתנה. הנתונים
+        נמשכים <b>ישירות למכשיר שלך</b> בכל פתיחת האפליקציה.
+      </p>
+
+      <details className="text-sm">
+        <summary className="cursor-pointer text-accent font-semibold select-none">
+          איך מקבלים את הטוקן?
+        </summary>
+        <div className="mt-2 grid gap-2 text-muted leading-relaxed">
+          <p>
+            הטוקן הוא מפתח OAuth2 של Garmin. ניתן לקבל אותו עם Python:
+          </p>
+          <pre className="rounded-lg bg-ink/5 px-3 py-2 text-xs overflow-x-auto leading-5 select-all">{`pip install garth
+python3 -c "
+import garth
+garth.login(input('Email: '), input('Password: '))
+print('Token:', garth.client.oauth2_token['access_token'])
+"`}</pre>
+          <p>
+            הרץ בטרמינל, התחבר עם אימייל וסיסמה של Garmin Connect, והעתק
+            את הטוקן שמופיע (מתחיל ב-<code>GCDC_</code>).
+          </p>
+          <p className="text-xs">
+            הטוקן נשמר רק <b>במכשיר שלך</b> ולא עובר לשום שרת חיצוני.
+          </p>
+        </div>
+      </details>
+
+      <label className="block">
+        <span className="label">הדבק כאן את הטוקן</span>
+        <input
+          className="input text-sm font-mono"
+          dir="ltr"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          placeholder="GCDC_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.xxx..."
+          autoComplete="off"
+        />
+      </label>
+
+      {error && <p className="text-sm text-run">{error}</p>}
+
+      <button
+        onClick={connect}
+        disabled={busy || !token.trim()}
+        className="btn-primary justify-self-start"
+      >
+        {busy ? (phase ?? 'בודק…') : 'התחבר'}
+      </button>
+    </div>
+  )
+}
+
+type Step = 1 | 2 | 3 | 4
+
+function GitHubActionsFlow({
+  startStep,
+  onClose,
+}: {
+  startStep: Step
+  onClose: () => void
+}) {
+  const [step, setStep] = useState<Step>(startStep)
+  const syncStatus = useStore((s) => s.garminSyncStatus)
+  const setGarminSettings = useStore((s) => s.setGarminSettings)
+  const lastEmail = useStore((s) => s.garminSettings.lastEmail)
+  const repoName = getDataRepo().split('/')[1] ?? getDataRepo()
+
+  return (
+    <div className="grid gap-5">
+      <GitHubStepDots step={step} />
+      {step === 1 && <RepoStep repoName={repoName} onDone={() => setStep(2)} />}
+      {step === 2 && <PatStep repoName={repoName} onDone={() => setStep(3)} />}
+      {step === 3 && (
+        <CredsStep
+          defaultEmail={lastEmail}
+          onDone={(email) => {
+            setGarminSettings({ connected: true, lastEmail: email })
+            setStep(4)
+          }}
+        />
+      )}
+      {step === 4 && <SyncStep status={syncStatus} onClose={onClose} />}
+    </div>
+  )
+}
+
+function GitHubStepDots({ step }: { step: Step }) {
   const labels = ['ריפו', 'הרשאה', 'פרטי גרמין', 'סנכרון']
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 flex-wrap">
       {labels.map((label, i) => {
         const n = (i + 1) as Step
         const active = n === step
@@ -67,11 +265,7 @@ function StepDots({ step }: { step: Step }) {
           <div key={label} className="flex items-center gap-2">
             <span
               className={`w-6 h-6 grid place-items-center rounded-full text-xs font-bold ${
-                active
-                  ? 'bg-ink text-bg'
-                  : done
-                    ? 'bg-accent text-white'
-                    : 'bg-ink/10 text-muted'
+                active ? 'bg-ink text-bg' : done ? 'bg-accent text-white' : 'bg-ink/10 text-muted'
               }`}
             >
               {done ? '✓' : n}
@@ -87,58 +281,36 @@ function StepDots({ step }: { step: Step }) {
   )
 }
 
-function RepoStep({
-  repoName,
-  onDone,
-}: {
-  repoName: string
-  onDone: () => void
-}) {
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
+const NEW_REPO_URL = 'https://github.com/new'
+
+function RepoStep({ repoName, onDone }: { repoName: string; onDone: () => void }) {
   const [repo, setRepo] = useState(getDataRepo())
   const valid = /^[\w.-]+\/[\w.-]+$/.test(repo.trim())
-
-  function next() {
-    if (!valid) return
-    setDataRepo(repo.trim())
-    onDone()
-  }
 
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted leading-relaxed">
-        לאפליקציה אין שרת משלה. הנתונים שלך ו<b>מנוע הסנכרון</b> (שמושך אוטומטית
-        מגרמין) חיים ב<b>ריפו פרטי משלך ב-GitHub</b> — שרק אתה רואה. יוצרים אותו
-        פעם אחת.
+        הנתונים ומנוע הסנכרון חיים ב<b>ריפו פרטי משלך ב-GitHub</b>.
       </p>
-
       <div className="rounded-xl bg-accent-soft/50 text-sm px-3 py-2 leading-relaxed">
         כבר חיברת בעבר? הריפו שלך (<code>{repoName}</code>) כבר קיים — פשוט המשך.
       </div>
-
-      <p className="text-sm font-semibold">בפעם הראשונה, בהגדרה חדשה:</p>
       <ol className="text-sm leading-relaxed list-decimal pr-5 grid gap-1.5">
         <li>
-          אם אין לך חשבון GitHub — הירשם בחינם ב-
+          אם אין לך GitHub —{' '}
           <a href="https://github.com/signup" target="_blank" rel="noreferrer" className="text-accent font-semibold underline">
-            github.com
+            הירשם
           </a>
-          .
         </li>
         <li>
-          צור <b>ריפו פרטי ריק</b> ב-
+          צור{' '}
           <a href={NEW_REPO_URL} target="_blank" rel="noreferrer" className="text-accent font-semibold underline">
-            github.com/new
+            ריפו פרטי ריק
           </a>{' '}
-          — תן לו שם (למשל <code>trilife-data</code>), בחר <b>Private</b>, סמן{' '}
-          <b>Add a README</b>, ולחץ <b>Create repository</b>.
+          עם <b>Add a README</b>
         </li>
       </ol>
-
-      <div className="rounded-xl bg-ink/5 text-xs text-muted px-3 py-2 leading-relaxed">
-        זה הכל — לא צריך להעתיק שום קובץ. בשלב הבא, אחרי שתיתן הרשאה,{' '}
-        <b>האפליקציה תתקין את מנוע הסנכרון לתוך הריפו בעצמה</b>.
-      </div>
-
       <label className="block">
         <span className="label">כתובת הריפו (owner/repo)</span>
         <input
@@ -150,9 +322,8 @@ function RepoStep({
           autoComplete="off"
         />
       </label>
-
       <button
-        onClick={next}
+        onClick={() => { if (valid) { setDataRepo(repo.trim()); onDone() } }}
         disabled={!valid}
         className="btn-primary justify-self-start"
       >
@@ -162,13 +333,7 @@ function RepoStep({
   )
 }
 
-function PatStep({
-  repoName,
-  onDone,
-}: {
-  repoName: string
-  onDone: () => void
-}) {
+function PatStep({ repoName, onDone }: { repoName: string; onDone: () => void }) {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState<false | string>(false)
   const [error, setError] = useState<string | null>(null)
@@ -180,8 +345,6 @@ function PatStep({
     setPat(token)
     try {
       await getRepoOk()
-      // put the sync engine into the (possibly empty) repo so nothing is
-      // copied by hand; idempotent, so re-running is safe.
       setBusy('מתקין מנוע סנכרון…')
       await provisionSyncEngine()
       onDone()
@@ -195,45 +358,20 @@ function PatStep({
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted leading-relaxed">
-        כדי שהאפליקציה תוכל לקרוא את הנתונים ולהפעיל את הסנכרון, צריך ליצור{' '}
-        <b>Token</b> אישי ל-GitHub. זה חד-פעמי.
+        צור <b>Fine-grained Token</b> ל-GitHub (חד-פעמי).
       </p>
       <ol className="text-sm leading-relaxed list-decimal pr-5 grid gap-1">
         <li>
-          פתח את{' '}
-          <a
-            href={TOKEN_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent font-semibold underline"
-          >
-            עמוד יצירת ה-Token
+          <a href={TOKEN_URL} target="_blank" rel="noreferrer" className="text-accent font-semibold underline">
+            פתח עמוד יצירת ה-Token
           </a>
         </li>
+        <li>שם + Expiration: שנה</li>
         <li>
-          <b>Token name</b>: כל שם (למשל <code>fitness-garmin</code>)
+          Repository access: <b>Only select repositories</b> ← <code>{repoName}</code>
         </li>
-        <li>
-          <b>Expiration</b>: שנה (365 יום)
-        </li>
-        <li>
-          <b>Repository access</b>: בחר <b>Only select repositories</b> ←{' '}
-          <code>{repoName}</code>
-        </li>
-        <li>
-          <b>Permissions</b> (Repository permissions) — כולם <b>Read and write</b>:
-          <ul className="list-disc pr-5 mt-1">
-            <li>Contents</li>
-            <li>Workflows</li>
-            <li>Actions</li>
-            <li>Secrets</li>
-          </ul>
-          <span className="text-xs text-muted">
-            (הרשאת <b>Workflows</b> נחוצה כדי שהאפליקציה תוכל להתקין את מנוע
-            הסנכרון לריפו בעצמה.)
-          </span>
-        </li>
-        <li>לחץ <b>Generate token</b> והעתק את הקוד</li>
+        <li>Permissions: Contents, Workflows, Actions, Secrets — <b>Read and write</b></li>
+        <li>Generate → העתק</li>
       </ol>
       <label className="block">
         <span className="label">הדבק כאן את ה-Token</span>
@@ -246,11 +384,7 @@ function PatStep({
         />
       </label>
       {error && <p className="text-sm text-run">{error}</p>}
-      <button
-        onClick={validate}
-        disabled={!!busy || !token.trim()}
-        className="btn-primary justify-self-start"
-      >
+      <button onClick={validate} disabled={!!busy || !token.trim()} className="btn-primary justify-self-start">
         {busy || 'אמת והמשך'}
       </button>
     </div>
@@ -287,37 +421,18 @@ function CredsStep({
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted leading-relaxed">
-        פרטי החשבון של <b>Garmin Connect</b> שלך. הם נשמרים מוצפנים בכספת של
-        GitHub — <b>הסיסמה לא נשמרת במכשיר</b>.
+        פרטי Garmin Connect — נשמרים מוצפנים ב-GitHub, לא במכשיר.
       </p>
       <label className="block">
         <span className="label">אימייל</span>
-        <input
-          className="input text-sm"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@example.com"
-          autoComplete="off"
-        />
+        <input className="input text-sm" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="off" />
       </label>
       <label className="block">
         <span className="label">סיסמה</span>
-        <input
-          className="input text-sm"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="••••••••"
-          autoComplete="off"
-        />
+        <input className="input text-sm" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="off" />
       </label>
       {error && <p className="text-sm text-run">{error}</p>}
-      <button
-        onClick={save}
-        disabled={busy || !email.trim() || !password}
-        className="btn-primary justify-self-start"
-      >
+      <button onClick={save} disabled={busy || !email.trim() || !password} className="btn-primary justify-self-start">
         {busy ? 'שומר…' : 'שמור פרטים והמשך'}
       </button>
     </div>
@@ -338,36 +453,22 @@ function SyncStep({
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted leading-relaxed">
-        מעולה! עכשיו אפשר להריץ סנכרון ראשון. הפעם הראשונה מושכת את{' '}
-        <b>90 הימים האחרונים</b> ולכן עשויה לקחת מספר דקות. אחרי זה הסנכרון רץ
-        אוטומטית בפתיחת האפליקציה (אם עברו יותר מ-6 שעות מהסנכרון האחרון).
+        הסנכרון הראשון מושך <b>90 הימים האחרונים</b> — עשוי לקחת כמה דקות.
       </p>
-
       {busy && (
         <p className="text-sm text-accent font-semibold">
-          {status.state === 'dispatching'
-            ? 'מפעיל את הסנכרון…'
-            : 'הסנכרון רץ בשרת… (אפשר לסגור ולחזור מאוחר יותר)'}
+          {status.state === 'dispatching' ? 'מפעיל את הסנכרון…' : 'הסנכרון רץ בשרת…'}
         </p>
       )}
       {status.state === 'error' && status.error && (
         <p className="text-sm text-run">{status.error}</p>
       )}
-
       {needsMfa && (
         <label className="block">
           <span className="label">קוד אימות דו-שלבי (MFA)</span>
-          <input
-            className="input text-sm max-w-[12rem]"
-            value={mfa}
-            onChange={(e) => setMfa(e.target.value)}
-            placeholder="123456"
-            inputMode="numeric"
-            autoComplete="off"
-          />
+          <input className="input text-sm max-w-[12rem]" value={mfa} onChange={(e) => setMfa(e.target.value)} placeholder="123456" inputMode="numeric" autoComplete="off" />
         </label>
       )}
-
       <div className="flex flex-wrap gap-2">
         <button
           onClick={() => void manualSync(needsMfa ? mfa.trim() || undefined : undefined)}

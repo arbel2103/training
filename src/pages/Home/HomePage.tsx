@@ -13,14 +13,13 @@ import { sportColorClass, sportLabel } from '../../lib/labels'
 import Icon, { type IconName } from '../../components/ui/Icon'
 import WeekProgressRings from '../../components/WeekProgressRings'
 import FuelStrip from '../../components/FuelStrip'
-import CoachNudges from '../../components/CoachNudges'
 import DebriefPrompt from '../../components/DebriefPrompt'
 import { entryDuration, formatDuration, sportUnit } from '../../lib/calc'
 import { lastBackupAt } from '../../lib/driveSync'
 import { hasGarminSetup } from '../../lib/garmin/pat'
+import { hasGcdcToken } from '../../lib/garmin/gcdcToken'
 import QuickCompleteModal from '../../components/QuickCompleteModal'
 import WorkoutFormModal from '../Tracking/WorkoutFormModal'
-import WeeklySummary from '../../components/WeeklySummary'
 import CustomizeTiles, { orderedTiles } from './CustomizeTiles'
 import GarminSetupWizard from '../../components/garmin/GarminSetupWizard'
 import LastNightCard from '../../components/garmin/LastNightCard'
@@ -59,8 +58,7 @@ export default function HomePage() {
   const [tab, setTab] = useState<'today' | 'stats'>('today')
   const [quick, setQuick] = useState<PlanSession | null>(null)
   const [manualOpen, setManualOpen] = useState(false)
-  const [weekSummaryOpen, setWeekSummaryOpen] = useState(false)
-  const [customizeOpen, setCustomizeOpen] = useState(false)
+const [customizeOpen, setCustomizeOpen] = useState(false)
   const homeLayout = useStore((s) => s.homeLayout)
   const [wizard, setWizard] = useState<{ open: boolean; step: 1 | 2 | 3 | 4 }>({
     open: false,
@@ -71,6 +69,7 @@ export default function HomePage() {
   )
   const showGarminBanner = !hasGarminSetup() && !garminDismissed
   const mfaNeeded = hasGarminSetup() && garminStatus.errorCode === 'mfa_required'
+  const tokenExpired = hasGcdcToken() && garminStatus.errorCode === 'token_expired'
 
   const now = new Date()
   const todayISO = toISODate(now)
@@ -202,12 +201,6 @@ export default function HomePage() {
           <div className="card p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-display text-lg font-bold">השבוע שלי</h3>
-              <button
-                onClick={() => setWeekSummaryOpen(true)}
-                className="flex items-center gap-1.5 text-sm font-medium text-accent hover:opacity-80 transition"
-              >
-                <Icon name="chart" className="w-4 h-4" /> סיכום השבוע
-              </button>
             </div>
             <WeekProgressRings />
           </div>
@@ -242,7 +235,6 @@ export default function HomePage() {
       ) : (
         <>
       {/* the coach speaking first, and the feel the watch could not record */}
-      <CoachNudges />
       <DebriefPrompt />
       {showGarminBanner && (
         <div
@@ -301,6 +293,28 @@ export default function HomePage() {
         </div>
       )}
 
+      {tokenExpired && (
+        <div
+          className="card p-3.5 mb-5 text-sm bg-run/10"
+          style={{ borderInlineStart: '4px solid rgb(var(--c-run))' }}
+        >
+          <div className="flex items-start gap-2">
+            <Icon name="warning" className="w-5 h-5 shrink-0 text-run" />
+            <div className="flex-1">
+              <p className="leading-relaxed">
+                הטוקן של Garmin פג תוקף — <b>יש לחדש אותו</b>.
+              </p>
+              <button
+                onClick={() => setWizard({ open: true, step: 1 })}
+                className="btn-accent text-sm py-1.5 mt-2"
+              >
+                חדש טוקן
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {backupStale && (
         <div
           className="card p-3.5 mb-5 text-sm flex items-center gap-2 bg-accent-soft/40"
@@ -349,11 +363,6 @@ export default function HomePage() {
         open={manualOpen}
         date={todayISO}
         onClose={() => setManualOpen(false)}
-      />
-
-      <WeeklySummary
-        open={weekSummaryOpen}
-        onClose={() => setWeekSummaryOpen(false)}
       />
 
       <CustomizeTiles
