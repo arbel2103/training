@@ -58,6 +58,8 @@ function sanitizeSession(raw: unknown): PlanSession | null {
     day,
     sport,
     ...(str(s.label) ? { label: str(s.label) } : {}),
+    ...(str(s.workoutType) ? { workoutType: str(s.workoutType) } : {}),
+    ...(s.durationBased === true ? { durationBased: true as const } : {}),
     ...(num(s.distance) ? { distance: num(s.distance) } : {}),
     ...(num(s.durationMin) ? { durationMin: num(s.durationMin) } : {}),
     ...(str(s.note) ? { note: str(s.note) } : {}),

@@ -3,7 +3,6 @@ import HomePage from './pages/Home/HomePage'
 import ProgramPage from './pages/Program/ProgramPage'
 import PlanningPage from './pages/Planning/PlanningPage'
 import HealthPage from './pages/Health/HealthPage'
-import CoachFab from './components/CoachFab'
 import SyncModal from './components/SyncModal'
 import ErrorBoundary from './components/ErrorBoundary'
 import AppSwitcher from './components/AppSwitcher'
@@ -181,7 +180,6 @@ export default function App() {
         </div>
       </nav>
 
-      <CoachFab />
       <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} />
     </div>
   )
