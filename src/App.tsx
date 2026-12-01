@@ -10,6 +10,8 @@ import { useAppShell } from './lib/appShell'
 import { useStore } from './store/useStore'
 import { startOfWeek, toISODate } from './lib/dates'
 import { useGarminRefreshOnMount } from './lib/garmin/useGarminData'
+import { useAppUpdate } from './lib/useAppUpdate'
+import Icon from './components/ui/Icon'
 import {
   IconToday,
   IconProgram,
@@ -37,6 +39,8 @@ export default function App() {
 
   // pull fresh Garmin data from the private repo on load (throttled, no-op without setup)
   useGarminRefreshOnMount()
+
+  const { hasUpdate, checking, checkAndReload } = useAppUpdate()
 
   // Heal any drift between the planning board and the training plan on load, so
   // a workout scheduled before this reconciliation existed (or through a path
@@ -126,6 +130,24 @@ export default function App() {
             aria-label="גיבוי וסנכרון"
           >
             <IconCloud className="w-5 h-5" />
+          </button>
+          <button
+            onClick={() => void checkAndReload()}
+            disabled={checking}
+            className={`relative shrink-0 w-8 h-8 sm:w-9 sm:h-9 grid place-items-center rounded-xl transition ${
+              checking
+                ? 'text-muted animate-spin'
+                : hasUpdate
+                  ? 'text-accent hover:bg-accent/10'
+                  : 'text-muted hover:text-ink hover:bg-ink/5'
+            }`}
+            title={hasUpdate ? 'עדכון זמין — לחץ לרענן' : 'רענן את האפליקציה'}
+            aria-label="רענן"
+          >
+            <Icon name="refresh" className="w-5 h-5" />
+            {hasUpdate && (
+              <span className="absolute top-0.5 end-0.5 w-2 h-2 rounded-full bg-accent" />
+            )}
           </button>
         </div>
       </header>
