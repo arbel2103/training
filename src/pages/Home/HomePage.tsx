@@ -17,6 +17,7 @@ import DebriefPrompt from '../../components/DebriefPrompt'
 import { entryDuration, formatDuration, sportUnit } from '../../lib/calc'
 import { lastBackupAt } from '../../lib/driveSync'
 import { hasGarminSetup } from '../../lib/garmin/pat'
+import { hasGcdcToken } from '../../lib/garmin/gcdcToken'
 import QuickCompleteModal from '../../components/QuickCompleteModal'
 import WorkoutFormModal from '../Tracking/WorkoutFormModal'
 import CustomizeTiles, { orderedTiles } from './CustomizeTiles'
@@ -68,6 +69,7 @@ const [customizeOpen, setCustomizeOpen] = useState(false)
   )
   const showGarminBanner = !hasGarminSetup() && !garminDismissed
   const mfaNeeded = hasGarminSetup() && garminStatus.errorCode === 'mfa_required'
+  const tokenExpired = hasGcdcToken() && garminStatus.errorCode === 'token_expired'
 
   const now = new Date()
   const todayISO = toISODate(now)
@@ -285,6 +287,28 @@ const [customizeOpen, setCustomizeOpen] = useState(false)
                 className="btn-accent text-sm py-1.5 mt-2"
               >
                 הזן קוד וסנכרן
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tokenExpired && (
+        <div
+          className="card p-3.5 mb-5 text-sm bg-run/10"
+          style={{ borderInlineStart: '4px solid rgb(var(--c-run))' }}
+        >
+          <div className="flex items-start gap-2">
+            <Icon name="warning" className="w-5 h-5 shrink-0 text-run" />
+            <div className="flex-1">
+              <p className="leading-relaxed">
+                הטוקן של Garmin פג תוקף — <b>יש לחדש אותו</b>.
+              </p>
+              <button
+                onClick={() => setWizard({ open: true, step: 1 })}
+                className="btn-accent text-sm py-1.5 mt-2"
+              >
+                חדש טוקן
               </button>
             </div>
           </div>

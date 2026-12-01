@@ -2,6 +2,8 @@
 // localStorage separately from the main store — same pattern as the Gemini key.
 // Only ever sent directly to the GitHub API from the browser.
 
+import { hasGcdcToken } from './gcdcToken'
+
 const PAT_KEY = 'github-data-pat'
 const REPO_KEY = 'garmin-data-repo'
 const DEFAULT_REPO = 'arbel2103/fitness'
@@ -17,5 +19,5 @@ export const getDataRepo = (): string =>
 export const setDataRepo = (v: string): void =>
   localStorage.setItem(REPO_KEY, v.trim())
 
-/** True once the PAT is present — the app can then read from the data repo. */
-export const hasGarminSetup = (): boolean => hasPat()
+/** True once either a GCDC token (direct API) or GitHub PAT is present. */
+export const hasGarminSetup = (): boolean => hasGcdcToken() || hasPat()

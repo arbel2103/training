@@ -3,25 +3,42 @@ import { useStore } from '../../store/useStore'
 import { getCached, putCached } from './cache'
 import { getJsonFile } from './githubClient'
 import { hasPat } from './pat'
+import { hasGcdcToken } from './gcdcToken'
 import { garminErrorMessage, manualSync, refreshFromRepo } from './sync'
+import { getLastDirectSync, isFirstDirectSync, runDirectSync } from './directSync'
 import type { GarminActivityDetailBundle } from './types'
 
 const STALE_MS = 6 * 60 * 60 * 1000 // 6h
 const LAST_AUTOSYNC_KEY = 'garmin-last-autosync'
 
 /**
- * On app open, pull fresh data from the repo (cheap, sha-cached). Then, if the
- * last Garmin sync is more than ~6h old, trigger a real sync automatically —
- * this replaces the fixed daily schedule. A 6h local cooldown makes sure a slow
- * or failed run doesn't get re-dispatched on every reopen. Runs once per load.
+ * On app open, pull fresh data.
+ * - If a GCDC token is set → call Garmin API directly (fast, no GitHub latency).
+ * - Else if a GitHub PAT is set → pull from the private data repo (old flow).
+ * Runs once per load.
  */
 export function useGarminRefreshOnMount(): void {
   const ran = useRef(false)
   useEffect(() => {
     if (ran.current) return
     ran.current = true
+
+    if (hasGcdcToken()) {
+      // Direct API path
+      const lastSync = getLastDirectSync()
+      const lastSyncMs = lastSync ? Date.parse(lastSync) : 0
+      const stale = Date.now() - lastSyncMs > STALE_MS
+      if (stale || isFirstDirectSync()) {
+        void runDirectSync().catch(() => {
+          /* errors surface via garminSyncStatus */
+        })
+      }
+      return
+    }
+
     if (!hasPat()) return
 
+    // GitHub Actions path (legacy)
     void (async () => {
       await refreshFromRepo().catch(() => {
         /* errors surface via garminSyncStatus */
@@ -72,6 +89,11 @@ export function useActivityDetail(activityId?: number): DetailState {
         const cached = await getCached<GarminActivityDetailBundle>(path)
         if (cached) {
           if (!cancelled) setState({ data: cached.json, loading: false })
+          return
+        }
+        // Only available via GitHub PAT; direct API doesn't cache details
+        if (!hasPat()) {
+          if (!cancelled) setState({ loading: false })
           return
         }
         const json = await getJsonFile<GarminActivityDetailBundle>(path)
