@@ -57,7 +57,7 @@ export default function GarminSetupWizard({
         </div>
 
         {mode === 'direct' ? (
-          <DirectApiFlow onClose={onClose} />
+          <DirectApiFlow onClose={onClose} onSwitchToGitHub={() => setMode('github')} />
         ) : (
           <GitHubActionsFlow startStep={startStep} onClose={onClose} />
         )}
@@ -66,12 +66,13 @@ export default function GarminSetupWizard({
   )
 }
 
-function DirectApiFlow({ onClose }: { onClose: () => void }) {
+function DirectApiFlow({ onClose, onSwitchToGitHub }: { onClose: () => void; onSwitchToGitHub: () => void }) {
   const [token, setToken] = useState(() => getGcdcToken())
   const [busy, setBusy] = useState(false)
   const [phase, setPhase] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [connected, setConnected] = useState(() => !!getGcdcToken())
+  const [corsBlocked, setCorsBlocked] = useState(false)
 
   const syncStatus = useStore((s) => s.garminSyncStatus)
 
@@ -93,13 +94,17 @@ function DirectApiFlow({ onClose }: { onClose: () => void }) {
       setConnected(true)
     } catch (e) {
       clearGcdcToken()
-      setError(
-        e instanceof GarminApiError
-          ? e.message
-          : e instanceof Error
+      if (e instanceof GarminApiError && e.isCors) {
+        setCorsBlocked(true)
+      } else {
+        setError(
+          e instanceof GarminApiError
             ? e.message
-            : 'שגיאה לא צפויה',
-      )
+            : e instanceof Error
+              ? e.message
+              : 'שגיאה לא צפויה',
+        )
+      }
     } finally {
       setBusy(false)
     }
@@ -131,6 +136,27 @@ function DirectApiFlow({ onClose }: { onClose: () => void }) {
     setToken('')
     setConnected(false)
     setError(null)
+  }
+
+  if (corsBlocked) {
+    return (
+      <div className="grid gap-3">
+        <div className="rounded-xl border border-run/30 bg-run/5 px-3 py-3 text-sm grid gap-2">
+          <p className="font-semibold text-run">הדפדפן חסם גישה ישירה ל-Garmin</p>
+          <p className="text-muted leading-relaxed">
+            Garmin לא מאפשר גישה ישירה מהדפדפן (CORS). עבור לשיטת <b>GitHub Actions</b> — היא עובדת בוודאות ולוקחת כ-5 דקות להגדיר.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={onSwitchToGitHub} className="btn-primary text-sm">
+            עבור ל-GitHub Actions
+          </button>
+          <button onClick={() => setCorsBlocked(false)} className="btn-ghost text-sm">
+            נסה שוב
+          </button>
+        </div>
+      </div>
+    )
   }
 
   if (connected) {

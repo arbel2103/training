@@ -64,6 +64,7 @@ async function garminFetch<T>(
       msg.includes('CORS') ||
       msg.includes('NetworkError') ||
       msg.includes('Failed to fetch') ||
+      msg.includes('Load failed') || // Safari on iOS
       msg.includes('cross-origin') ||
       msg.includes('Network request failed')
     ) {
